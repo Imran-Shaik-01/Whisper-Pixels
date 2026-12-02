@@ -1,0 +1,118 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --bg-canvas: #000000;
+    --bg-surface: #0a0a0a;
+    --bg-elevated: #111111;
+    --bg-glass: rgba(0, 0, 0, 0.88);
+    --border-subtle: rgba(255, 255, 255, 0.12);
+    --border-strong: rgba(255, 255, 255, 0.28);
+    --text-primary: #ffffff;
+    --text-secondary: #a1a1aa;
+    --text-muted: #71717a;
+    --accent-primary: #ffffff;
+    --accent-secondary: #d4d4d8;
+    --accent-amber: #f59e0b;
+    --ring-focus: #ffffff;
+  }
+
+  html {
+    color-scheme: dark;
+    scroll-behavior: smooth;
+    scroll-snap-type: y mandatory;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family:
+      ui-sans-serif,
+      system-ui,
+      -apple-system,
+      BlinkMacSystemFont,
+      "Segoe UI",
+      Roboto,
+      "Helvetica Neue",
+      Arial,
+      sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+  }
+
+  html,
+  body,
+  * {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar,
+  *::-webkit-scrollbar {
+    display: none;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring-focus);
+    outline-offset: 2px;
+  }
+}
+
+.space-3d-stage {
+  perspective: 900px;
+  overflow: hidden;
+}
+
+.space-3d-grid {
+  position: absolute;
+  inset: -12% -25% -25% -25%;
+  transform-origin: 50% 62%;
+  transform: rotateX(64deg) translateZ(-40px) scale(1.18);
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.085) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.085) 1px, transparent 1px);
+  background-size: 64px 64px;
+  -webkit-mask-image: radial-gradient(
+    ellipse 74% 66% at 50% 62%,
+    rgba(0, 0, 0, 0.92) 15%,
+    rgba(0, 0, 0, 0.35) 55%,
+    transparent 82%
+  );
+  mask-image: radial-gradient(
+    ellipse 74% 66% at 50% 62%,
+    rgba(0, 0, 0, 0.92) 15%,
+    rgba(0, 0, 0, 0.35) 55%,
+    transparent 82%
+  );
+}
+
+.whisper-landing-bg {
+  background:
+    radial-gradient(ellipse 72% 48% at 50% 100%, rgba(255, 255, 255, 0.26), transparent 74%),
+    #000000;
+}
+
+.glass-panel {
+  background: rgba(10, 10, 10, 0.85);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border-subtle);
+}
+
+@keyframes naturalTwinkle {
+  0%,
+  100% {
+    opacity: var(--star-min-opacity, 0.25);
+  }
+  50% {
+    opacity: var(--star-max-opacity, 0.85);
+  }
+}
+
+.natural-star {
+  animation: naturalTwinkle var(--star-duration, 5s) ease-in-out var(--star-delay, 0s) infinite;
+}
