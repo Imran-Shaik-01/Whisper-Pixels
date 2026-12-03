@@ -1,6 +1,28 @@
-# Whisper Pixels
+<p align="center">
+  <img src="src/assets/hero.png" alt="Layered pixel artwork representing Whisper Pixels" width="150" />
+</p>
 
-**Hide a secret in plain sight.**
+<h1 align="center">Whisper Pixels</h1>
+
+<p align="center">
+  <strong>Hide a secret in plain sight.</strong><br />
+  Encrypt a message, then tuck it inside an everyday text, image, audio, or video carrier.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React 19" />
+  <img src="https://img.shields.io/badge/TypeScript-6-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 6" />
+  <img src="https://img.shields.io/badge/Vite-8-646CFF?style=flat-square&logo=vite&logoColor=white" alt="Vite 8" />
+  <img src="https://img.shields.io/badge/Processing-Browser--only-7C3AED?style=flat-square" alt="Browser-only processing" />
+</p>
+
+<p align="center">
+  <a href="#what-makes-it-different">Highlights</a> ·
+  <a href="#supported-carriers">Carriers</a> ·
+  <a href="#security-model">Security</a> ·
+  <a href="#getting-started">Get started</a> ·
+  <a href="#testing">Tests</a>
+</p>
 
 Whisper Pixels is a privacy-first, browser-based steganography workspace for encrypting a message and embedding its authenticated payload into text, image, audio, or video carriers. Encryption, key derivation, carrier processing, and decryption happen locally in the browser—there is no backend, account system, or secret-upload flow.
 
@@ -113,7 +135,7 @@ Header fields are included as AES-GCM Additional Authenticated Data (AAD), so an
 - **Text can be normalized:** Many editors and messaging platforms remove or replace zero-width characters.
 - **Browser integrity matters:** Run trusted code over HTTPS and keep the browser and operating system updated.
 
-For the full security and threat model, see [SECURITY.md](SECURITY.md).
+Review the security model and limitations above before using the tool.
 
 ---
 
@@ -130,7 +152,7 @@ For the full security and threat model, see [SECURITY.md](SECURITY.md).
 - **Zod** — Form and input validation
 - **Vitest** — Unit and property-oriented codec tests
 
-Architecture and visual decisions are documented in [DESIGN.md](DESIGN.md).
+The main application and codec modules are outlined in the project structure below.
 
 ---
 
@@ -301,8 +323,6 @@ Before opening a change:
 ## Repository
 
 - **Project:** [Whisper Pixels](https://github.com/Imran-Shaik-01/Whisper-Pixels)
-- **Design:** [DESIGN.md](DESIGN.md)
-- **Security:** [SECURITY.md](SECURITY.md)
 
 ---
 
