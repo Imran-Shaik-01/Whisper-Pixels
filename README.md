@@ -5,7 +5,7 @@
 <h1 align="center">Whisper Pixels</h1>
 
 <p align="center">
-  <strong>Hide a secret in plain sight.</strong><br />
+  <strong>Steganography & Encryption Platform.</strong><br />
   Encrypt a message, then tuck it inside an everyday text, image, audio, or video carrier.
 </p>
 
