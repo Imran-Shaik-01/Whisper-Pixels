@@ -25,6 +25,7 @@ export interface DashboardPageProps {
   onGetStarted: () => void;
   activeSlide?: LandingSlideIndex;
   onSlideChange?: (slide: LandingSlideIndex) => void;
+  onIntroChange?: (active: boolean) => void;
 }
 
 type MediaKind = "image" | "audio" | "video" | "text";
@@ -338,84 +339,23 @@ const SLOW_BLUR_EASE = [0.22, 1, 0.36, 1] as const;
 const DOT_COUNT = 5;
 const DOT_STEP_MS = 220;
 
-function InitialTitleIntro({ onComplete }: { onComplete: () => void }) {
-  const titleChars = Array.from("Whisper Pixels");
-  const [filledDots, setFilledDots] = React.useState(0);
+const HERO_TITLE_CHARS = Array.from("Whisper Pixels");
 
-  React.useEffect(() => {
-    const timers: number[] = [];
-
-    for (let i = 1; i <= DOT_COUNT; i++) {
-      const fillTimer = window.setTimeout(() => {
-        setFilledDots(i);
-      }, i * DOT_STEP_MS);
-      timers.push(fillTimer);
-    }
-
-    const doneTimer = window.setTimeout(
-      () => {
-        onComplete();
-      },
-      DOT_COUNT * DOT_STEP_MS + 280,
-    );
-    timers.push(doneTimer);
-
-    return () => {
-      timers.forEach((t) => window.clearTimeout(t));
-    };
-  }, [onComplete]);
-
+function HeroTitle({ animateChars }: { animateChars: boolean }) {
   return (
-    <motion.div
-      key="initial-title-intro"
-      initial={{ opacity: 1, filter: "blur(0px)" }}
-      animate={{ opacity: 1, filter: "blur(0px)" }}
-      exit={{
-        opacity: 0,
-        filter: "blur(18px)",
-        transition: { duration: 0.95, ease: SLOW_BLUR_EASE },
-      }}
-      aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-50 flex flex-col items-center justify-center bg-black px-4"
-    >
-      <div className="relative flex max-w-xl flex-col items-center text-center">
-        <div className="flex items-center justify-center py-1">
-          <div className="flex items-center text-4xl font-semibold tracking-tight text-[var(--text-primary)] sm:text-5xl">
-            {titleChars.map((ch, i) => (
-              <motion.span
-                key={`${ch}-${i}`}
-                initial={{ opacity: 0, y: 12, filter: "blur(8px)" }}
-                animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-                transition={{
-                  duration: 0.38,
-                  delay: i * 0.025,
-                  ease: SMOOTH_SLIDE_EASE,
-                }}
-                className={ch === " " ? "w-3 sm:w-3.5" : "inline-block"}
-              >
-                {ch === " " ? "\u00A0" : ch}
-              </motion.span>
-            ))}
-          </div>
-        </div>
-
-        <div className="mt-4 flex items-center justify-center gap-2.5">
-          {Array.from({ length: DOT_COUNT }).map((_, idx) => {
-            const isFilled = idx < filledDots;
-            return (
-              <span
-                key={idx}
-                className={`h-2 w-2 rounded-full border border-white/60 transition-all duration-200 ${
-                  isFilled
-                    ? "scale-110 bg-white shadow-[0_0_10px_rgba(255,255,255,0.75)]"
-                    : "scale-100 bg-transparent"
-                }`}
-              />
-            );
-          })}
-        </div>
-      </div>
-    </motion.div>
+    <h1 className="flex items-center justify-center py-1 text-4xl font-semibold tracking-tight text-[var(--text-primary)] sm:text-5xl">
+      {HERO_TITLE_CHARS.map((ch, i) => (
+        <span
+          key={`${ch}-${i}`}
+          className={`${ch === " " ? "w-3 sm:w-3.5" : "inline-block"} ${
+            animateChars ? "whisper-title-intro-char" : ""
+          }`}
+          style={animateChars ? { animationDelay: `${i * 0.035}s` } : undefined}
+        >
+          {ch === " " ? "\u00A0" : ch}
+        </span>
+      ))}
+    </h1>
   );
 }
 
@@ -902,6 +842,7 @@ export function DashboardPage({
   onGetStarted,
   activeSlide: controlledSlide,
   onSlideChange,
+  onIntroChange,
 }: DashboardPageProps) {
   const [internalSlide, setInternalSlide] = React.useState<LandingSlideIndex>(0);
   const activeSlide = controlledSlide ?? internalSlide;
@@ -909,6 +850,7 @@ export function DashboardPage({
 
   const [showIntro, setShowIntro] = React.useState(true);
   const [introFinished, setIntroFinished] = React.useState(false);
+  const [filledDots, setFilledDots] = React.useState(0);
   const [isExitingToWorkspace, setIsExitingToWorkspace] = React.useState(false);
   const [direction, setDirection] = React.useState<1 | -1>(1);
   const [phasePulseKey, setPhasePulseKey] = React.useState(0);
@@ -926,7 +868,28 @@ export function DashboardPage({
   const handleIntroComplete = React.useCallback(() => {
     setShowIntro(false);
     setIntroFinished(true);
-  }, []);
+    onIntroChange?.(false);
+  }, [onIntroChange]);
+
+  React.useEffect(() => {
+    onIntroChange?.(showIntro);
+  }, [onIntroChange, showIntro]);
+
+  React.useEffect(() => {
+    if (!showIntro) return;
+    const timers: number[] = [];
+    for (let i = 1; i <= DOT_COUNT; i += 1) {
+      timers.push(
+        window.setTimeout(() => {
+          setFilledDots(i);
+        }, i * DOT_STEP_MS),
+      );
+    }
+    timers.push(window.setTimeout(() => handleIntroComplete(), DOT_COUNT * DOT_STEP_MS + 280));
+    return () => {
+      timers.forEach((t) => window.clearTimeout(t));
+    };
+  }, [handleIntroComplete, showIntro]);
 
   const handleGetStartedClick = React.useCallback(() => {
     if (isExitingToWorkspace) return;
@@ -979,12 +942,12 @@ export function DashboardPage({
 
   const stepSlide = React.useCallback(
     (delta: 1 | -1) => {
-      if (lockRef.current) return;
+      if (showIntro || lockRef.current) return;
       const next = Math.min(3, Math.max(0, activeSlide + delta)) as LandingSlideIndex;
       if (next === activeSlide) return;
       commitSlide(next, delta);
     },
-    [activeSlide, commitSlide],
+    [activeSlide, commitSlide, showIntro],
   );
 
   React.useEffect(() => {
@@ -1058,12 +1021,8 @@ export function DashboardPage({
           : { opacity: 1, scale: 1, filter: "blur(0px)" }
       }
       transition={{ duration: 0.34, ease: SMOOTH_SLIDE_EASE }}
-      className="relative h-[calc(100dvh-4rem)] w-full overflow-hidden bg-black select-none"
+      className="relative h-dvh w-full overflow-hidden bg-black select-none"
     >
-      <AnimatePresence>
-        {showIntro && <InitialTitleIntro onComplete={handleIntroComplete} />}
-      </AnimatePresence>
-
       {phasePulseKey > 0 && (
         <motion.div
           key={`phase-beam-${phasePulseKey}`}
@@ -1083,7 +1042,7 @@ export function DashboardPage({
 
       <div
         aria-label="Slide navigation"
-        className="fixed right-5 top-1/2 z-30 hidden -translate-y-1/2 flex-col items-center gap-2.5 sm:flex"
+        className={`fixed right-5 top-1/2 z-30 hidden -translate-y-1/2 flex-col items-center gap-2.5 sm:flex ${showIntro ? "opacity-0 pointer-events-none" : ""}`}
       >
         <button
           type="button"
@@ -1166,9 +1125,38 @@ export function DashboardPage({
               transition={{ duration: 0.28, ease: SMOOTH_SLIDE_EASE }}
               className="relative z-10 flex max-w-xl flex-col items-center text-center"
             >
-              <h1 className="text-4xl font-semibold tracking-tight text-[var(--text-primary)] sm:text-5xl">
-                Whisper Pixels
-              </h1>
+              <div className="relative">
+                <HeroTitle animateChars={!introFinished} />
+                <AnimatePresence>
+                  {showIntro && (
+                    <motion.div
+                      key="intro-dots"
+                      initial={{ opacity: 1 }}
+                      exit={{
+                        opacity: 0,
+                        filter: "blur(12px)",
+                        transition: { duration: 0.55, ease: SLOW_BLUR_EASE },
+                      }}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-1/2 top-full mt-4 flex -translate-x-1/2 items-center justify-center gap-2.5"
+                    >
+                      {Array.from({ length: DOT_COUNT }).map((_, idx) => {
+                        const isFilled = idx < filledDots;
+                        return (
+                          <span
+                            key={idx}
+                            className={`h-2 w-2 rounded-full border border-white/60 transition-all duration-200 ${
+                              isFilled
+                                ? "scale-110 bg-white shadow-[0_0_10px_rgba(255,255,255,0.75)]"
+                                : "scale-100 bg-transparent"
+                            }`}
+                          />
+                        );
+                      })}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
 
               <motion.div
                 initial={{ opacity: 0, y: 12, filter: "blur(16px)" }}
@@ -1225,7 +1213,7 @@ export function DashboardPage({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: direction > 0 ? -18 : 18, scale: 0.992 }}
             transition={{ duration: 0.48, ease: SMOOTH_SLIDE_EASE }}
-            className="relative flex h-full w-full flex-col justify-center overflow-hidden bg-black px-6 py-8 sm:px-10 lg:px-14"
+            className="relative flex h-full w-full flex-col justify-center overflow-hidden bg-black px-6 py-8 pt-20 sm:px-10 lg:px-14"
           >
             <motion.div
               aria-hidden="true"
@@ -1364,7 +1352,7 @@ export function DashboardPage({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: direction > 0 ? -18 : 18, scale: 0.992 }}
             transition={{ duration: 0.48, ease: SMOOTH_SLIDE_EASE }}
-            className="relative flex h-full w-full flex-col justify-center overflow-hidden bg-black px-6 py-8 sm:px-10 lg:px-14"
+            className="relative flex h-full w-full flex-col justify-center overflow-hidden bg-black px-6 py-8 pt-20 sm:px-10 lg:px-14"
           >
             <motion.div
               aria-hidden="true"
@@ -1385,7 +1373,8 @@ export function DashboardPage({
                   </h2>
                   <p className="max-w-2xl text-sm leading-relaxed text-zinc-400">
                     Whether you are tucking a message away, recovering one, or inspecting how an
-                    encrypted envelope looks beside plain input, every operation stays isolated in transient memory.
+                    encrypted envelope looks beside plain input, every operation stays isolated in
+                    transient memory.
                   </p>
                 </motion.div>
 
@@ -1473,7 +1462,7 @@ export function DashboardPage({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: direction > 0 ? -18 : 18, scale: 0.992 }}
             transition={{ duration: 0.48, ease: SMOOTH_SLIDE_EASE }}
-            className="relative flex h-full w-full flex-col justify-center overflow-hidden bg-black px-6 py-8 sm:px-10 lg:px-14"
+            className="relative flex h-full w-full flex-col justify-center overflow-hidden bg-black px-6 py-8 pt-20 sm:px-10 lg:px-14"
           >
             <motion.div
               aria-hidden="true"

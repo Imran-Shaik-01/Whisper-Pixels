@@ -1,8 +1,7 @@
 import * as React from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Unlock, KeyRound, ShieldAlert, CheckCircle2, RotateCcw } from "lucide-react";
-import { toast } from "sonner";
+import { KeyRound, ShieldAlert, CheckCircle2, RotateCcw, FileCheck2 } from "lucide-react";
 import { decryptEnvelope, type ParsedEnvelopeHeader } from "../../crypto";
 import {
   decryptPasswordSchema,
@@ -16,7 +15,7 @@ import { VideoFrameLsbCodec } from "../../stego/video";
 import { ZeroWidthTextCodec } from "../../stego";
 import { runWavDecryptInWorker } from "../../workers/workerRunner";
 import { Button } from "../ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
+import { Card, CardContent } from "../ui/card";
 import { FileDropzone } from "../ui/file-dropzone";
 import { Input } from "../ui/input";
 import { ProgressTimeline, type TimelineStep } from "../ui/progress-timeline";
@@ -32,8 +31,8 @@ interface DetectedPayloadState {
 const SCAN_STEPS: readonly TimelineStep[] = [
   {
     id: "scan",
-    title: "Scan header & detect envelope",
-    detail: "Inspecting carrier structure and public header locally",
+    title: "Scan file & detect payload",
+    detail: "Inspecting file structure",
     status: "pending",
   },
   {
@@ -80,6 +79,9 @@ async function decodeImageFileForExtract(file: File): Promise<{
 }
 
 export function DecryptFlow() {
+  const [inputMode, setInputMode] = React.useState<"file" | "text">("file");
+  const [pastedText, setPastedText] = React.useState("");
+  const [selectedFile, setSelectedFile] = React.useState<File | null>(null);
   const [fileName, setFileName] = React.useState<string | null>(null);
   const [fileBytes, setFileBytes] = React.useState<Uint8Array | null>(null);
   const [uploadError, setUploadError] = React.useState<string | null>(null);
@@ -89,13 +91,28 @@ export function DecryptFlow() {
   const [revealedMessage, setRevealedMessage] = React.useState<string | null>(null);
   const [authError, setAuthError] = React.useState<string | null>(null);
   const [isDecrypting, setIsDecrypting] = React.useState(false);
+  const [dropzoneRevision, setDropzoneRevision] = React.useState(0);
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const scanRunRef = React.useRef(0);
 
   const form = useForm<DecryptPasswordValues>({
     resolver: zodResolver(decryptPasswordSchema),
     defaultValues: { password: "" },
   });
+  const previewUrl = React.useMemo(
+    () => (selectedFile ? URL.createObjectURL(selectedFile) : null),
+    [selectedFile],
+  );
+
+  React.useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
 
   const resetAll = () => {
+    scanRunRef.current += 1;
+    setSelectedFile(null);
     setFileName(null);
     setFileBytes(null);
     setUploadError(null);
@@ -105,10 +122,15 @@ export function DecryptFlow() {
     setDetection(null);
     setRevealedMessage(null);
     setAuthError(null);
+    setDropzoneRevision((revision) => revision + 1);
     form.reset();
   };
 
   const handleFileSelect = async (file: File) => {
+    resetAll();
+    setInputMode("file");
+    const scanRunId = ++scanRunRef.current;
+    setDropzoneRevision((revision) => revision + 1);
     if (file.size === 0) {
       setUploadError("File is empty (0 bytes).");
       return;
@@ -118,7 +140,7 @@ export function DecryptFlow() {
       return;
     }
 
-    resetAll();
+    setSelectedFile(file);
     setFileName(file.name);
     setScanning(true);
     setScanSteps([
@@ -128,6 +150,7 @@ export function DecryptFlow() {
 
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
+      if (scanRunRef.current !== scanRunId) return;
       setFileBytes(bytes);
 
       const lower = file.name.toLowerCase();
@@ -181,22 +204,60 @@ export function DecryptFlow() {
         };
       }
 
+      if (scanRunRef.current !== scanRunId) return;
       setDetection(result);
       setScanSteps([
         { ...SCAN_STEPS[0]!, status: "done" },
         { ...SCAN_STEPS[1]!, status: "pending" },
       ]);
-      toast.info(
-        result.hasPayload
-          ? "Whisper Pixels payload header detected."
-          : "No Whisper Pixels payload detected in this carrier.",
-      );
     } catch (err) {
+      if (scanRunRef.current !== scanRunId) return;
       const msg = err instanceof Error ? err.message : "Failed to inspect file.";
       setUploadError(msg);
-      toast.error(msg);
     } finally {
-      setScanning(false);
+      if (scanRunRef.current === scanRunId) setScanning(false);
+    }
+  };
+
+  const handlePastedTextScan = async () => {
+    resetAll();
+    const scanRunId = ++scanRunRef.current;
+    const bytes = new TextEncoder().encode(pastedText);
+    if (bytes.length === 0) {
+      setUploadError("Paste the encrypted text before scanning.");
+      return;
+    }
+    if (bytes.length > MAX_FILE_BYTES) {
+      setUploadError("Text exceeds the 25 MB UI limit.");
+      return;
+    }
+
+    setFileName("Pasted encrypted text");
+    setFileBytes(bytes);
+    setScanning(true);
+    setScanSteps([
+      { ...SCAN_STEPS[0]!, status: "running" },
+      { ...SCAN_STEPS[1]!, status: "pending" },
+    ]);
+
+    try {
+      const det = await textCodec.detect(pastedText);
+      if (scanRunRef.current !== scanRunId) return;
+      setDetection({
+        hasPayload: det.detected,
+        medium: "text",
+        ...(det.header ? { header: det.header } : {}),
+        ...(det.reason ? { reason: det.reason } : {}),
+      });
+      setScanSteps([
+        { ...SCAN_STEPS[0]!, status: "done" },
+        { ...SCAN_STEPS[1]!, status: "pending" },
+      ]);
+    } catch (err) {
+      if (scanRunRef.current !== scanRunId) return;
+      setUploadError(err instanceof Error ? err.message : "Failed to inspect pasted text.");
+    } finally {
+      if (scanRunRef.current === scanRunId) setScanning(false);
     }
   };
 
@@ -248,7 +309,6 @@ export function DecryptFlow() {
       ]);
       setRevealedMessage(plaintext);
       form.setValue("password", "");
-      toast.success("Message authenticated and decrypted.");
     } catch {
       setAuthError(
         "Decryption failed: Invalid password or tampered payload. Nothing was revealed.",
@@ -258,151 +318,269 @@ export function DecryptFlow() {
         { ...SCAN_STEPS[1]!, status: "error" },
       ]);
       form.setValue("password", "");
-      toast.error("Decryption failed.");
     } finally {
       setIsDecrypting(false);
     }
   });
 
   const passwordError = form.formState.errors.password?.message;
+  const fileExtension = fileName?.toLowerCase().split(".").pop() ?? "";
+  const isImageFile =
+    selectedFile?.type.startsWith("image/") ||
+    ["png", "jpg", "jpeg", "webp", "bmp"].includes(fileExtension);
+  const isAudioFile =
+    selectedFile?.type.startsWith("audio/") || ["wav", "mp3", "aac", "ogg"].includes(fileExtension);
+  const isVideoFile =
+    selectedFile?.type.startsWith("video/") ||
+    ["mp4", "webm", "mov", "avi"].includes(fileExtension);
+  const isTextFile = ["txt", "md", "markdown"].includes(fileExtension);
+  const hasResultsPanel = Boolean(fileName || uploadError || scanning || isDecrypting || detection);
 
   return (
-    <Card className="workbench-surface space-y-6">
-      <CardHeader className="border-b border-[var(--border-subtle)] pb-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <p className="font-mono text-[10px] uppercase tracking-widest text-indigo-400">
-              STAGE 02 // INSPECT &amp; DECRYPT
-            </p>
-            <CardTitle className="mt-1 flex items-center gap-2 font-display text-lg">
-              <Unlock className="h-4 w-4 text-indigo-400" />
-              Detect &amp; Decrypt
-            </CardTitle>
-            <CardDescription className="text-xs">
-              Scan public headers and hints first, then authenticate and decrypt locally.
-            </CardDescription>
+    <Card className="workbench-surface">
+      <CardContent className="space-y-5">
+        <div
+          className={`grid gap-5 ${
+            hasResultsPanel ? "min-[600px]:grid-cols-2 lg:items-start" : ""
+          }`}
+        >
+          <div
+            role="tablist"
+            aria-label="Choose Reveal input"
+            className={`inline-flex w-fit rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1 ${
+              hasResultsPanel ? "min-[600px]:col-span-2" : ""
+            }`}
+          >
+            {(["file", "text"] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                role="tab"
+                aria-selected={inputMode === mode}
+                disabled={isDecrypting}
+                onClick={() => {
+                  if (inputMode !== mode) {
+                    resetAll();
+                    setInputMode(mode);
+                  }
+                }}
+                className={`rounded-lg px-4 py-2 text-sm transition-colors ${
+                  inputMode === mode
+                    ? "bg-cyan-400/15 text-cyan-200"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {mode === "file" ? "Upload a file" : "Paste encrypted text"}
+              </button>
+            ))}
           </div>
-          {fileName && (
-            <Button type="button" variant="ghost" size="sm" onClick={resetAll}>
-              <RotateCcw className="h-3.5 w-3.5" />
-              Clear
-            </Button>
+          <div className="space-y-4">
+            <input
+              ref={fileInputRef}
+              type="file"
+              className="hidden"
+              aria-hidden="true"
+              tabIndex={-1}
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                if (file) void handleFileSelect(file);
+                event.currentTarget.value = "";
+              }}
+            />
+            {inputMode === "text" ? (
+              <div className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/80 p-4 sm:p-5">
+                <div>
+                  <label
+                    htmlFor="encrypted-text-input"
+                    className="text-sm font-medium text-[var(--text-primary)]"
+                  >
+                    Encrypted text
+                  </label>
+                  <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                    Paste the complete encrypted message copied from Hide Message.
+                  </p>
+                </div>
+                <textarea
+                  id="encrypted-text-input"
+                  value={pastedText}
+                  onChange={(event) => {
+                    setPastedText(event.currentTarget.value);
+                    setUploadError(null);
+                    if (fileName || detection) resetAll();
+                  }}
+                  placeholder="Paste encrypted text here"
+                  rows={7}
+                  disabled={isDecrypting}
+                  className="w-full resize-y rounded-xl border border-[var(--border-subtle)] bg-black/30 px-3.5 py-3 font-mono text-xs leading-relaxed text-[var(--text-primary)] outline-none transition-colors placeholder:text-[var(--text-secondary)] focus:border-cyan-400/60"
+                />
+                <div className="flex justify-end">
+                  <Button
+                    type="button"
+                    onClick={() => void handlePastedTextScan()}
+                    disabled={scanning || isDecrypting}
+                  >
+                    Scan text
+                  </Button>
+                </div>
+              </div>
+            ) : selectedFile && previewUrl ? (
+              <div className="space-y-3 rounded-xl border border-cyan-400/25 bg-[var(--bg-canvas)]/80 p-3.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <FileCheck2 className="h-4 w-4 shrink-0 text-cyan-400" />
+                    <span className="truncate font-mono text-xs text-[var(--text-primary)]">
+                      {selectedFile.name}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="font-mono text-[11px] text-cyan-300">
+                      {(selectedFile.size / 1024).toFixed(1)} KB
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={isDecrypting}
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      Change
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={isDecrypting}
+                      onClick={resetAll}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      Clear
+                    </Button>
+                  </div>
+                </div>
+
+                {isImageFile && (
+                  <img
+                    src={previewUrl}
+                    alt={`Preview of ${selectedFile.name}`}
+                    className="max-h-80 w-full rounded-lg bg-black object-contain"
+                  />
+                )}
+                {isAudioFile && <audio src={previewUrl} controls className="w-full" />}
+                {isVideoFile && (
+                  <video
+                    src={previewUrl}
+                    controls
+                    className="max-h-80 w-full rounded-lg bg-black"
+                  />
+                )}
+                {isTextFile && (
+                  <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded-lg bg-black/60 p-3 font-mono text-xs leading-relaxed text-[var(--text-secondary)]">
+                    {fileBytes
+                      ? new TextDecoder().decode(fileBytes.subarray(0, 1200))
+                      : "Preparing text preview…"}
+                  </pre>
+                )}
+                {!isImageFile && !isAudioFile && !isVideoFile && !isTextFile && (
+                  <div className="rounded-lg bg-black/60 p-4 text-xs text-[var(--text-secondary)]">
+                    Preview is not available for this file type.
+                  </div>
+                )}
+              </div>
+            ) : (
+              <FileDropzone
+                key={dropzoneRevision}
+                label="Drop a file to scan or click to browse"
+                helperText="Choose an image, audio, video, or text file"
+                onFileSelect={(file) => void handleFileSelect(file)}
+              />
+            )}
+          </div>
+
+          {hasResultsPanel && (
+            <div className="min-w-0 space-y-4">
+              {uploadError && (
+                <p role="alert" className="font-mono text-xs text-rose-400">
+                  {uploadError}
+                </p>
+              )}
+
+              {(scanning || isDecrypting) && (
+                <ProgressTimeline steps={scanSteps} percent={scanning ? 45 : 75} />
+              )}
+
+              {!scanning && detection && !detection.hasPayload && (
+                <ToastBanner
+                  variant="warning"
+                  title="No Payload Detected"
+                  description={
+                    detection.reason ??
+                    `"${fileName}" does not contain a valid Whisper Pixels payload.`
+                  }
+                />
+              )}
+
+              {!scanning && detection?.hasPayload && (
+                <div className="space-y-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/80 p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+                    <span className="text-emerald-400">● HIDDEN MESSAGE DETECTED</span>
+                    <span className="text-[var(--text-secondary)]">
+                      TYPE: {detection.medium.toUpperCase()}
+                    </span>
+                  </div>
+
+                  {detection.header?.hint && (
+                    <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-3.5 text-xs">
+                      <p className="font-mono uppercase tracking-wider text-cyan-300">
+                        Public Hint
+                      </p>
+                      <p className="mt-1 text-[var(--text-primary)]">{detection.header.hint}</p>
+                    </div>
+                  )}
+
+                  {revealedMessage === null && (
+                    <form onSubmit={onUnlockSubmit} className="space-y-4" noValidate>
+                      <Input
+                        id="decrypt-password"
+                        type="password"
+                        autoComplete="current-password"
+                        label="Password"
+                        placeholder="Enter password to decrypt"
+                        {...(passwordError !== undefined ? { error: passwordError } : {})}
+                        {...form.register("password")}
+                      />
+                      <Button type="submit" disabled={isDecrypting}>
+                        <KeyRound className="h-4 w-4" />
+                        {isDecrypting ? "Decrypting..." : "Decrypt Message"}
+                      </Button>
+                    </form>
+                  )}
+
+                  {authError && (
+                    <div
+                      role="alert"
+                      className="flex items-start gap-2.5 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3.5 text-xs text-rose-200"
+                    >
+                      <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                      <span>{authError}</span>
+                    </div>
+                  )}
+
+                  {revealedMessage !== null && (
+                    <div className="space-y-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-4">
+                      <div className="flex items-center gap-2 text-xs font-mono text-emerald-300">
+                        <CheckCircle2 className="h-4 w-4" />
+                        <span>DECRYPTED MESSAGE</span>
+                      </div>
+                      <p className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-[var(--text-primary)]">
+                        {revealedMessage}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           )}
         </div>
-
-        {/* Scanner Status Readout */}
-        <div className="mt-4 grid grid-cols-3 gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/75 p-2.5 font-mono text-[11px]">
-          <div>
-            <span className="block text-[9px] text-[var(--text-muted)]">TARGET</span>
-            <span className="truncate block text-[var(--text-primary)]">
-              {fileName ?? "STANDBY"}
-            </span>
-          </div>
-          <div>
-            <span className="block text-[9px] text-[var(--text-muted)]">ENVELOPE</span>
-            <span
-              className={
-                detection?.hasPayload
-                  ? "text-emerald-400"
-                  : detection
-                    ? "text-amber-300"
-                    : "text-[var(--text-secondary)]"
-              }
-            >
-              {detection ? (detection.hasPayload ? "DETECTED" : "NONE") : "UNSCANNED"}
-            </span>
-          </div>
-          <div>
-            <span className="block text-[9px] text-[var(--text-muted)]">TAG AUTH</span>
-            <span className="text-indigo-300">
-              {revealedMessage !== null ? "VERIFIED" : "GCM-256"}
-            </span>
-          </div>
-        </div>
-      </CardHeader>
-
-      <CardContent className="space-y-5">
-        <FileDropzone
-          label="Drop a carrier file to inspect for hidden payloads"
-          helperText="Header scan runs locally — nothing is uploaded"
-          onFileSelect={handleFileSelect}
-        />
-
-        {uploadError && (
-          <p role="alert" className="font-mono text-xs text-rose-400">
-            {uploadError}
-          </p>
-        )}
-
-        {(scanning || isDecrypting) && (
-          <ProgressTimeline steps={scanSteps} percent={scanning ? 45 : 75} />
-        )}
-
-        {!scanning && detection && !detection.hasPayload && (
-          <ToastBanner
-            variant="warning"
-            title="No Payload Detected"
-            description={
-              detection.reason ?? `"${fileName}" does not contain a valid Whisper Pixels payload.`
-            }
-          />
-        )}
-
-        {!scanning && detection?.hasPayload && (
-          <div className="space-y-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/80 p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
-              <span className="text-emerald-400">● PAYLOAD HEADER DETECTED</span>
-              <span className="text-[var(--text-secondary)]">
-                MEDIUM: {detection.medium.toUpperCase()}
-              </span>
-            </div>
-
-            {detection.header?.hint && (
-              <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-3.5 text-xs">
-                <p className="font-mono uppercase tracking-wider text-cyan-300">Public Hint</p>
-                <p className="mt-1 text-[var(--text-primary)]">{detection.header.hint}</p>
-              </div>
-            )}
-
-            <form onSubmit={onUnlockSubmit} className="space-y-4" noValidate>
-              <Input
-                id="decrypt-password"
-                type="password"
-                autoComplete="current-password"
-                label="Password"
-                placeholder="Enter password to decrypt"
-                {...(passwordError !== undefined ? { error: passwordError } : {})}
-                {...form.register("password")}
-              />
-              <Button type="submit" disabled={isDecrypting}>
-                <KeyRound className="h-4 w-4" />
-                {isDecrypting ? "Decrypting..." : "Decrypt Message"}
-              </Button>
-            </form>
-
-            {authError && (
-              <div
-                role="alert"
-                className="flex items-start gap-2.5 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3.5 text-xs text-rose-200"
-              >
-                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-                <span>{authError}</span>
-              </div>
-            )}
-
-            {revealedMessage !== null && (
-              <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-4 space-y-1.5">
-                <div className="flex items-center gap-2 text-xs font-mono text-emerald-300">
-                  <CheckCircle2 className="h-4 w-4" />
-                  <span>DECRYPTED MESSAGE</span>
-                </div>
-                <p className="font-mono text-xs leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap">
-                  {revealedMessage}
-                </p>
-              </div>
-            )}
-          </div>
-        )}
       </CardContent>
     </Card>
   );

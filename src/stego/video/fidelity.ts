@@ -1,46 +1,21 @@
 import { computeImagePsnrDb } from "../image/fidelity";
+import { sniffVideoContainer } from "./frameCodec";
 
 export interface VideoContainerPolicyResult {
-  readonly requiresConsentOrRejection: boolean;
+  readonly supported: boolean;
   readonly reason?: string;
 }
 
 export function evaluateVideoContainer(
   bytes: Uint8Array,
   mimeType: string | undefined,
-  allowLossyOverride: boolean,
 ): VideoContainerPolicyResult {
-  const normalizedMime = (mimeType ?? "").toLowerCase();
-  const hasFtyp =
-    bytes.length >= 8 &&
-    bytes[4] === 0x66 &&
-    bytes[5] === 0x74 &&
-    bytes[6] === 0x79 &&
-    bytes[7] === 0x70;
-  const hasWebmEbml =
-    bytes.length >= 4 &&
-    bytes[0] === 0x1a &&
-    bytes[1] === 0x45 &&
-    bytes[2] === 0xdf &&
-    bytes[3] === 0xa3;
-
-  const isCompressedContainer =
-    hasFtyp ||
-    hasWebmEbml ||
-    normalizedMime.includes("mp4") ||
-    normalizedMime.includes("webm") ||
-    normalizedMime.includes("quicktime") ||
-    normalizedMime.includes("avi");
-
-  if (isCompressedContainer && !allowLossyOverride) {
-    return {
-      requiresConsentOrRejection: true,
-      reason:
-        "Compressed video containers (MP4/WebM/MOV/AVI) may re-encode frames and corrupt embedded bits without explicit override.",
-    };
-  }
-
-  return { requiresConsentOrRejection: false };
+  const container = sniffVideoContainer(bytes, mimeType);
+  const format = container === "unknown" ? "This video format" : `${container.toUpperCase()} video`;
+  return {
+    supported: false,
+    reason: `${format} cannot currently be exported in its original format while preserving the hidden message. Choose an image, WAV, or text file instead.`,
+  };
 }
 
 export function computeVideoMeanPsnrDb(

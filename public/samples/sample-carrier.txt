@@ -1,0 +1,3 @@
+Whisper Pixels sample text.
+This public text stays visible while a secret can be woven into zero-width characters.
+Line three is ordinary prose for a text medium demo.

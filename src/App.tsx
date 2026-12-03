@@ -43,6 +43,7 @@ export function App() {
   const [page, setPage] = React.useState<AppPageId>(initial.page);
   const [workspaceTab, setWorkspaceTab] = React.useState<WorkspaceTabId>(initial.tab);
   const [landingSlide, setLandingSlide] = React.useState<LandingSlideIndex>(0);
+  const [landingIntroActive, setLandingIntroActive] = React.useState(initial.page === "landing");
 
   React.useEffect(() => {
     try {
@@ -67,6 +68,7 @@ export function App() {
       activePage={page}
       activeTab={workspaceTab}
       landingSlide={landingSlide}
+      landingIntroActive={landingIntroActive}
       onSelectPage={setPage}
       onSelectTab={(tab) => {
         setPage("workspace");
@@ -82,6 +84,7 @@ export function App() {
           onGetStarted={handleGetStarted}
           activeSlide={landingSlide}
           onSlideChange={setLandingSlide}
+          onIntroChange={setLandingIntroActive}
         />
       )}
 

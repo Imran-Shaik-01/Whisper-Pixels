@@ -1,5 +1,4 @@
 import { MotionConfig } from "motion/react";
-import { Sparkles } from "lucide-react";
 import type { AppPageId, LandingSlideIndex, WorkspaceTabId } from "../pages/DashboardPage";
 import { cn } from "../../lib/utils";
 
@@ -7,6 +6,7 @@ export interface AppShellProps {
   activePage: AppPageId;
   activeTab: WorkspaceTabId;
   landingSlide?: LandingSlideIndex;
+  landingIntroActive?: boolean;
   onSelectPage: (page: AppPageId) => void;
   onSelectTab: (tab: WorkspaceTabId) => void;
   onGetStarted: () => void;
@@ -24,12 +24,14 @@ export function AppShell({
   activePage,
   activeTab,
   landingSlide = 0,
+  landingIntroActive = false,
   onSelectPage,
   onSelectTab,
   onGetStarted,
   onSelectLandingSlide,
   children,
 }: AppShellProps) {
+  const hideHeader = activePage === "landing" && landingIntroActive;
   const showHeaderGetStarted = activePage === "landing" && landingSlide > 0;
   const isAboutActive = activePage === "landing" && landingSlide === 1;
   const isWorkspaceActive = activePage === "landing" && landingSlide === 2;
@@ -43,7 +45,13 @@ export function AppShell({
   return (
     <MotionConfig reducedMotion="user">
       <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-        <header className="sticky top-0 z-40 border-b border-[var(--border-subtle)] bg-[var(--bg-glass)] backdrop-blur-md">
+        {!hideHeader && (
+        <header
+          className={cn(
+            "z-40 border-b border-[var(--border-subtle)] bg-[var(--bg-glass)] backdrop-blur-md",
+            activePage === "landing" ? "fixed inset-x-0 top-0" : "sticky top-0",
+          )}
+        >
           <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
             <button
               type="button"
@@ -164,6 +172,7 @@ export function AppShell({
             )}
           </div>
         </header>
+        )}
 
         <main className="flex-1 flex flex-col">{children}</main>
       </div>

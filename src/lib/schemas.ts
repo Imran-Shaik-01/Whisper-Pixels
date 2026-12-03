@@ -2,28 +2,16 @@ import { z } from "zod";
 
 export const MAX_FILE_BYTES = 25 * 1024 * 1024; // 25 MB UI guardrail for Phase 2 shell
 
-export const encryptFormSchema = z
-  .object({
-    medium: z.enum(["image", "audio", "video", "text"]),
-    message: z
-      .string()
-      .trim()
-      .min(1, "Enter a secret message to embed.")
-      .max(50_000, "Message exceeds maximum length for this carrier."),
-    password: z
-      .string()
-      .min(8, "Password must be at least 8 characters.")
-      .max(256, "Password is too long."),
-    confirmPassword: z.string(),
-    hint: z.string().max(200, "Hint must be 200 characters or fewer.").optional(),
-    acknowledgeNoRecovery: z.boolean().refine((val) => val === true, {
-      message: "You must acknowledge that lost passwords cannot be recovered.",
-    }),
-  })
-  .refine((data) => data.password === data.confirmPassword, {
-    path: ["confirmPassword"],
-    message: "Passwords do not match.",
-  });
+export const encryptFormSchema = z.object({
+  medium: z.enum(["image", "audio", "video", "text"]),
+  message: z
+    .string()
+    .trim()
+    .min(1, "Enter a secret message to embed.")
+    .max(50_000, "Message exceeds maximum length for this carrier."),
+  password: z.string().min(1, "Enter a password.").max(256, "Password is too long."),
+  hint: z.string().max(200, "Hint must be 200 characters or fewer.").optional(),
+});
 
 export type EncryptFormValues = z.infer<typeof encryptFormSchema>;
 
@@ -32,22 +20,6 @@ export const decryptPasswordSchema = z.object({
 });
 
 export type DecryptPasswordValues = z.infer<typeof decryptPasswordSchema>;
-
-export function evaluatePasswordStrength(password: string): {
-  score: 0 | 1 | 2 | 3 | 4;
-  label: string;
-} {
-  if (!password) return { score: 0, label: "Empty" };
-  let points = 0;
-  if (password.length >= 8) points += 1;
-  if (password.length >= 14) points += 1;
-  if (/[A-Z]/.test(password) && /[a-z]/.test(password)) points += 1;
-  if (/[0-9]/.test(password) && /[^A-Za-z0-9]/.test(password)) points += 1;
-
-  const clamped = Math.min(4, points) as 0 | 1 | 2 | 3 | 4;
-  const labels = ["Very Weak", "Weak", "Fair", "Strong", "Very Strong"] as const;
-  return { score: clamped, label: labels[clamped] };
-}
 
 export function validateCarrierFile(
   file: File,

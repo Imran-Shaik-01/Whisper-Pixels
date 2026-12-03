@@ -3,44 +3,59 @@ import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Lock,
-  AlertTriangle,
-  Eye,
-  CheckCircle2,
-  Download,
-  RotateCcw,
   FileCheck2,
   XCircle,
+  Loader2,
+  FileUp,
+  Download,
+  ClipboardCopy,
+  ClipboardCheck,
 } from "lucide-react";
-import { toast } from "sonner";
 import { encryptToEnvelope } from "../../crypto";
-import {
-  encryptFormSchema,
-  evaluatePasswordStrength,
-  validateCarrierFile,
-  type EncryptFormValues,
-} from "../../lib/schemas";
+import { encryptFormSchema, validateCarrierFile, type EncryptFormValues } from "../../lib/schemas";
 import type { CarrierMedium } from "../../mocks/stegoMock";
 import { evaluateAudioFormat } from "../../stego/audio";
 import { computeImagePsnrDb, evaluateImageFormat, ImageLsbCodec } from "../../stego/image";
-import {
-  computeVideoMeanPsnrDb,
-  evaluateVideoContainer,
-  VideoFrameLsbCodec,
-} from "../../stego/video";
+import { evaluateVideoContainer } from "../../stego/video";
 import { runTextEmbedInWorker, runWavEmbedInWorker } from "../../workers/workerRunner";
 import { Button } from "../ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
+import { Card, CardContent } from "../ui/card";
 import { FileDropzone } from "../ui/file-dropzone";
 import { Input } from "../ui/input";
 import { ProgressTimeline, type TimelineStep } from "../ui/progress-timeline";
-import { Stepper } from "../ui/stepper";
 import { ToastBanner } from "../ui/toast";
 
-const WIZARD_STEPS = [
-  { id: "medium", label: "Medium & File" },
-  { id: "secret", label: "Message & Key" },
-  { id: "review", label: "Review & Embed" },
-] as const;
+const SAMPLE_FILES: readonly {
+  id: CarrierMedium;
+  label: string;
+  fileName: string;
+  href: string;
+}[] = [
+  {
+    id: "image",
+    label: "Sample Image",
+    fileName: "sample-image.png",
+    href: "/samples/sample-carrier.png",
+  },
+  {
+    id: "audio",
+    label: "Sample Audio",
+    fileName: "sample-audio.wav",
+    href: "/samples/sample-carrier.wav",
+  },
+  {
+    id: "video",
+    label: "Sample Video",
+    fileName: "sample-video.mp4",
+    href: "/samples/sample-carrier.mp4",
+  },
+  {
+    id: "text",
+    label: "Sample Text",
+    fileName: "sample-text.txt",
+    href: "/samples/sample-carrier.txt",
+  },
+];
 
 const MEDIUM_OPTIONS: readonly { id: CarrierMedium; label: string; accept: string }[] = [
   {
@@ -64,7 +79,7 @@ const MEDIUM_OPTIONS: readonly { id: CarrierMedium; label: string; accept: strin
 const BASE_ENCODE_STEPS: readonly TimelineStep[] = [
   {
     id: "validate",
-    title: "Validate carrier & format policy",
+    title: "Validate file & format",
     detail: "Checking lossless fidelity and payload capacity locally",
     status: "pending",
   },
@@ -76,8 +91,8 @@ const BASE_ENCODE_STEPS: readonly TimelineStep[] = [
   },
   {
     id: "embed",
-    title: "Embed into carrier medium",
-    detail: "Preserving carrier structure in browser memory",
+    title: "Embed into selected media",
+    detail: "Preserving the selected file in browser memory",
     status: "pending",
   },
 ];
@@ -90,7 +105,6 @@ interface PreparedArtifact {
 }
 
 const imageCodec = new ImageLsbCodec();
-const videoCodec = new VideoFrameLsbCodec();
 
 let activeEmbedController: AbortController | null = null;
 
@@ -114,6 +128,10 @@ function toArrayBufferCopy(bytes: Uint8Array): ArrayBuffer {
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   return copy.buffer;
+}
+
+function removeCarrierWord(value: string): string {
+  return value.replace(/\bcarrier\b/gi, "file");
 }
 
 async function decodeImageFileToRgba(file: File): Promise<{
@@ -168,140 +186,20 @@ async function encodeRgbaToPngBytes(
   return new Uint8Array(await blob.arrayBuffer());
 }
 
-async function extractVideoFramesFromFile(file: File): Promise<{
-  width: number;
-  height: number;
-  fps: number;
-  frames: Uint8ClampedArray[];
-}> {
-  const url = URL.createObjectURL(file);
-  const video = document.createElement("video");
-  video.muted = true;
-  video.playsInline = true;
-  video.preload = "auto";
-  video.src = url;
-
-  try {
-    await new Promise<void>((resolve, reject) => {
-      video.onloadedmetadata = () => resolve();
-      video.onerror = () => reject(new Error("Unable to decode video metadata in browser."));
-    });
-
-    const width = video.videoWidth;
-    const height = video.videoHeight;
-    if (!width || !height) {
-      throw new Error("Video dimensions could not be determined.");
-    }
-
-    const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0.25;
-    const fps = 12;
-    const targetFrameCount = Math.min(24, Math.max(2, Math.ceil(duration * fps)));
-
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      throw new Error("2D canvas context unavailable for video frame extraction.");
-    }
-
-    const frames: Uint8ClampedArray[] = [];
-    for (let i = 0; i < targetFrameCount; i += 1) {
-      const targetTime =
-        targetFrameCount === 1 ? 0 : Math.min(duration, (i / (targetFrameCount - 1)) * duration);
-      video.currentTime = targetTime;
-      await new Promise<void>((resolve, reject) => {
-        video.onseeked = () => resolve();
-        video.onerror = () => reject(new Error("Failed while seeking video frames."));
-      });
-      ctx.drawImage(video, 0, 0, width, height);
-      frames.push(ctx.getImageData(0, 0, width, height).data);
-    }
-
-    return { width, height, fps, frames };
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
-
-async function createSampleCarrierFile(kind: CarrierMedium): Promise<File> {
-  if (kind === "text") {
-    const content = "Whisper Pixels sample carrier note.\nLine two of public text.\n";
-    return new File([content], "sample-carrier.txt", { type: "text/plain;charset=utf-8" });
-  }
-  if (kind === "audio") {
-    const sampleRate = 8000;
-    const numSamples = 4000;
-    const bytesPerSample = 2;
-    const dataSize = numSamples * bytesPerSample;
-    const buf = new ArrayBuffer(44 + dataSize);
-    const view = new DataView(buf);
-    const writeAscii = (offset: number, str: string) => {
-      for (let i = 0; i < str.length; i += 1) view.setUint8(offset + i, str.charCodeAt(i));
-    };
-    writeAscii(0, "RIFF");
-    view.setUint32(4, 36 + dataSize, true);
-    writeAscii(8, "WAVE");
-    writeAscii(12, "fmt ");
-    view.setUint32(16, 16, true);
-    view.setUint16(20, 1, true);
-    view.setUint16(22, 1, true);
-    view.setUint32(24, sampleRate, true);
-    view.setUint32(28, sampleRate * bytesPerSample, true);
-    view.setUint16(32, bytesPerSample, true);
-    view.setUint16(34, 16, true);
-    writeAscii(36, "data");
-    view.setUint32(40, dataSize, true);
-    for (let i = 0; i < numSamples; i += 1) {
-      const sample = Math.round(Math.sin((2 * Math.PI * 220 * i) / sampleRate) * 4000);
-      view.setInt16(44 + i * 2, sample, true);
-    }
-    return new File([buf], "sample-tone.wav", { type: "audio/wav" });
-  }
-  if (kind === "video") {
-    const width = 32;
-    const height = 32;
-    const frameCount = 3;
-    const frameBytes = width * height * 4;
-    const packed = new Uint8Array(frameCount * frameBytes);
-    for (let f = 0; f < frameCount; f += 1) {
-      for (let p = 0; p < width * height; p += 1) {
-        const idx = f * frameBytes + p * 4;
-        packed[idx] = (p * 7 + f * 30) & 255;
-        packed[idx + 1] = (p * 13 + f * 15) & 255;
-        packed[idx + 2] = (p * 19 + f * 45) & 255;
-        packed[idx + 3] = 255;
-      }
-    }
-    return new File([packed], "sample-frames.rgba", { type: "application/octet-stream" });
-  }
-  const canvas = document.createElement("canvas");
-  canvas.width = 160;
-  canvas.height = 120;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
-    const grad = ctx.createLinearGradient(0, 0, 160, 120);
-    grad.addColorStop(0, "#18181b");
-    grad.addColorStop(1, "#3f3f46");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 160, 120);
-  }
-  const blob = await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Canvas export failed"))), "image/png");
-  });
-  return new File([blob], "sample-carrier.png", { type: "image/png" });
-}
-
 export function EncryptFlow() {
-  const [stepIndex, setStepIndex] = React.useState(0);
   const [selectedFile, setSelectedFile] = React.useState<File | null>(null);
   const [fileError, setFileError] = React.useState<string | null>(null);
   const [fileWarning, setFileWarning] = React.useState<string | null>(null);
+  const [carrierText, setCarrierText] = React.useState("");
+  const [clipboardFallback, setClipboardFallback] = React.useState<string | null>(null);
+  const [clipboardCopied, setClipboardCopied] = React.useState(false);
+  const [dropzoneRevision, setDropzoneRevision] = React.useState(0);
   const [allowLossyOverride, setAllowLossyOverride] = React.useState(false);
   const [isProcessing, setIsProcessing] = React.useState(false);
   const [progress, setProgress] = React.useState(0);
   const [steps, setSteps] = React.useState<TimelineStep[]>([...BASE_ENCODE_STEPS]);
-  const [artifact, setArtifact] = React.useState<PreparedArtifact | null>(null);
+  const changeFileInputRef = React.useRef<HTMLInputElement>(null);
+  const carrierTextReadRef = React.useRef(0);
 
   const form = useForm<EncryptFormValues>({
     resolver: zodResolver(encryptFormSchema),
@@ -310,23 +208,21 @@ export function EncryptFlow() {
       medium: "image",
       message: "",
       password: "",
-      confirmPassword: "",
       hint: "",
-      acknowledgeNoRecovery: false,
     },
   });
 
   const medium = useWatch({ control: form.control, name: "medium" });
-  const messageVal = useWatch({ control: form.control, name: "message" });
-  const hintVal = useWatch({ control: form.control, name: "hint" });
-  const password = useWatch({ control: form.control, name: "password" });
-  const acknowledgeNoRecovery = useWatch({ control: form.control, name: "acknowledgeNoRecovery" });
-  const strength = evaluatePasswordStrength(password);
   const activeMediumConfig = MEDIUM_OPTIONS.find((opt) => opt.id === medium) ?? MEDIUM_OPTIONS[0]!;
-  const utf8Bytes = React.useMemo(
-    () => new TextEncoder().encode(messageVal ?? "").length,
-    [messageVal],
+  const previewUrl = React.useMemo(
+    () => (selectedFile ? URL.createObjectURL(selectedFile) : null),
+    [selectedFile],
   );
+  React.useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
 
   React.useEffect(() => {
     return () => {
@@ -337,42 +233,70 @@ export function EncryptFlow() {
   const updateStepAt = (index: number, status: TimelineStep["status"], detail?: string) => {
     setSteps((prev) =>
       prev.map((step, idx) =>
-        idx === index ? { ...step, status, ...(detail !== undefined ? { detail } : {}) } : step,
+        idx === index
+          ? {
+              ...step,
+              status,
+              ...(detail !== undefined ? { detail: removeCarrierWord(detail) } : {}),
+            }
+          : step,
       ),
     );
   };
 
-  const handleFileChosen = (file: File) => {
-    const check = validateCarrierFile(file, medium);
+  const handleFileChosen = (file: File, nextMedium: CarrierMedium = medium) => {
+    const textReadId = ++carrierTextReadRef.current;
+    const check = validateCarrierFile(file, nextMedium);
     if (!check.ok) {
       setSelectedFile(null);
+      setCarrierText("");
       setFileWarning(null);
       setAllowLossyOverride(false);
-      setFileError(check.error);
-      toast.error(check.error);
+      setFileError(removeCarrierWord(check.error));
       return;
     }
-    setFileError(null);
-    setFileWarning(check.warning ?? null);
+    setFileError(
+      nextMedium === "video"
+        ? "Video files are not currently supported because encrypted output cannot be returned in the original format without risking the hidden message."
+        : null,
+    );
+    setFileWarning(
+      nextMedium === "video" || nextMedium === "text"
+        ? null
+        : check.warning
+          ? removeCarrierWord(check.warning)
+          : null,
+    );
     setAllowLossyOverride(false);
     setSelectedFile(file);
-    toast.success(`Loaded "${file.name}" in browser memory.`);
+    setCarrierText("");
+    if (nextMedium === "text") {
+      void file
+        .text()
+        .then((text) => {
+          if (carrierTextReadRef.current === textReadId) setCarrierText(text);
+        })
+        .catch((err: unknown) => {
+          if (carrierTextReadRef.current === textReadId) {
+            setFileError(
+              removeCarrierWord(
+                err instanceof Error ? err.message : "Could not read the text file.",
+              ),
+            );
+          }
+        });
+    }
   };
 
   const handleMediumChange = (nextMedium: CarrierMedium) => {
+    if (nextMedium === medium) return;
+    carrierTextReadRef.current += 1;
     form.setValue("medium", nextMedium, { shouldValidate: true });
+    setSelectedFile(null);
+    setCarrierText("");
+    setFileError(null);
+    setFileWarning(null);
     setAllowLossyOverride(false);
-    if (selectedFile) {
-      const check = validateCarrierFile(selectedFile, nextMedium);
-      if (!check.ok) {
-        setSelectedFile(null);
-        setFileWarning(null);
-        setFileError(check.error);
-      } else {
-        setFileError(null);
-        setFileWarning(check.warning ?? null);
-      }
-    }
   };
 
   const handleCancelRun = () => {
@@ -380,34 +304,45 @@ export function EncryptFlow() {
     setIsProcessing(false);
     setProgress(0);
     setSteps([...BASE_ENCODE_STEPS]);
-    toast.info("Embedding cancelled.");
   };
 
-  const handleResetAll = () => {
+  const resetForm = form.reset;
+  const handleResetAll = React.useCallback(() => {
     abortEmbedSignal();
     setIsProcessing(false);
     setProgress(0);
-    setArtifact(null);
     setSelectedFile(null);
+    setCarrierText("");
+    setClipboardFallback(null);
+    setClipboardCopied(false);
     setFileError(null);
     setFileWarning(null);
     setAllowLossyOverride(false);
+    setDropzoneRevision((revision) => revision + 1);
     setSteps([...BASE_ENCODE_STEPS]);
-    setStepIndex(0);
-    form.reset();
-  };
+    resetForm();
+  }, [resetForm]);
 
   const executeEmbed = React.useCallback(
     async (values: EncryptFormValues) => {
-      if (!selectedFile) {
-        setFileError("Please select a carrier file before encrypting.");
-        setStepIndex(0);
+      const carrierFile =
+        values.medium === "text" && !selectedFile
+          ? new File([carrierText], "text-input.txt", { type: "text/plain;charset=utf-8" })
+          : selectedFile;
+      if (!carrierFile || (values.medium === "text" && !carrierText.trim())) {
+        setFileError(
+          values.medium === "text"
+            ? "Enter some text or upload a TXT file before encrypting."
+            : "Please select a file before encrypting.",
+        );
         return;
       }
 
+      const startedAt = Date.now();
       const signal = createEmbedSignal();
-      setArtifact(null);
       setFileError(null);
+      setClipboardFallback(null);
+      setClipboardCopied(false);
       setProgress(10);
       setSteps([
         { ...BASE_ENCODE_STEPS[0]!, status: "running" },
@@ -417,17 +352,21 @@ export function EncryptFlow() {
       setIsProcessing(true);
 
       try {
-        const rawBuffer = new Uint8Array(await selectedFile.arrayBuffer());
+        const rawBuffer =
+          values.medium === "text"
+            ? new TextEncoder().encode(carrierText)
+            : new Uint8Array(await carrierFile.arrayBuffer());
         if (signal.aborted) {
           throw new DOMException("Operation cancelled", "AbortError");
         }
 
         const trimmedHint = values.hint?.trim();
+        let generatedArtifact: PreparedArtifact | null = null;
+        let generatedText: string | null = null;
 
         if (values.medium === "text") {
           updateStepAt(0, "done");
           updateStepAt(1, "running", "Running Argon2id + AES-256-GCM in worker");
-          const carrierText = new TextDecoder().decode(rawBuffer);
           const stegoText = await runTextEmbedInWorker(
             {
               carrierText,
@@ -450,17 +389,20 @@ export function EncryptFlow() {
           );
           updateStepAt(2, "done");
           setProgress(100);
-          setArtifact({
-            fileName: selectedFile.name,
-            mimeType: selectedFile.type || "text/plain;charset=utf-8",
-            bytes: new TextEncoder().encode(stegoText),
-          });
+          if (selectedFile) {
+            generatedArtifact = {
+              fileName: selectedFile.name,
+              mimeType: selectedFile.type || "text/plain;charset=utf-8",
+              bytes: new TextEncoder().encode(stegoText),
+            };
+          } else {
+            generatedText = stegoText;
+          }
         } else if (values.medium === "audio") {
-          const policy = evaluateAudioFormat(rawBuffer, selectedFile.type, allowLossyOverride);
+          const policy = evaluateAudioFormat(rawBuffer, carrierFile.type, allowLossyOverride);
           if (policy.requiresConsentOrRejection) {
             throw new Error(
-              policy.reason ??
-                "Lossy audio format requires explicit override or a PCM WAV carrier.",
+              policy.reason ?? "Lossy audio format requires explicit override or a PCM WAV file.",
             );
           }
           updateStepAt(0, "done");
@@ -487,21 +429,21 @@ export function EncryptFlow() {
           );
           updateStepAt(2, "done");
           setProgress(100);
-          setArtifact({
-            fileName: selectedFile.name.toLowerCase().endsWith(".wav")
-              ? selectedFile.name
-              : `${selectedFile.name.replace(/\.[^.]+$/, "")}.wav`,
+          generatedArtifact = {
+            fileName: carrierFile.name.toLowerCase().endsWith(".wav")
+              ? carrierFile.name
+              : `${carrierFile.name.replace(/\.[^.]+$/, "")}.wav`,
             mimeType: "audio/wav",
             bytes: stegoWav,
-          });
+          };
         } else if (values.medium === "image") {
-          const formatCheck = evaluateImageFormat(rawBuffer, selectedFile.type, allowLossyOverride);
+          const formatCheck = evaluateImageFormat(rawBuffer, carrierFile.type, allowLossyOverride);
           if (formatCheck.requiresConsentOrRejection) {
             throw new Error(
               formatCheck.reason ?? "Lossy image format requires explicit PNG conversion consent.",
             );
           }
-          const rgba = await decodeImageFileToRgba(selectedFile);
+          const rgba = await decodeImageFileToRgba(carrierFile);
           const maxBytes = imageCodec.capacity(rgba);
           updateStepAt(0, "done", `Capacity: ${maxBytes.toLocaleString()} bytes`);
           updateStepAt(1, "running", "Deriving key & encrypting envelope");
@@ -536,85 +478,60 @@ export function EncryptFlow() {
           );
           updateStepAt(2, "done");
           setProgress(100);
-          setArtifact({
-            fileName: selectedFile.name.toLowerCase().endsWith(".png")
-              ? selectedFile.name
-              : `${selectedFile.name.replace(/\.[^.]+$/, "")}.png`,
+          generatedArtifact = {
+            fileName: carrierFile.name.toLowerCase().endsWith(".png")
+              ? carrierFile.name
+              : `${carrierFile.name.replace(/\.[^.]+$/, "")}.png`,
             mimeType: "image/png",
             bytes: pngBytes,
             fidelityNote: Number.isFinite(psnr)
               ? `PSNR ${psnr.toFixed(1)} dB`
               : "Lossless identity",
-          });
+          };
         } else {
-          const containerCheck = evaluateVideoContainer(
-            rawBuffer,
-            selectedFile.type,
-            allowLossyOverride,
-          );
-          if (containerCheck.requiresConsentOrRejection) {
-            throw new Error(
-              containerCheck.reason ??
-                "Video container requires explicit warning acknowledgment before frame embedding.",
-            );
+          const containerCheck = evaluateVideoContainer(rawBuffer, carrierFile.type);
+          if (!containerCheck.supported) {
+            throw new Error(containerCheck.reason ?? "Video output is not currently supported.");
           }
-          const carrier = await extractVideoFramesFromFile(selectedFile);
-          const maxBytes = videoCodec.capacity(carrier);
-          updateStepAt(0, "done", `${carrier.frames.length} frames · ${maxBytes} bytes max`);
-          updateStepAt(1, "running", "Deriving key & encrypting envelope");
-
-          const envelope = await encryptToEnvelope({
-            message: values.message,
-            password: values.password,
-            medium: "video",
-            ...(trimmedHint ? { hint: trimmedHint } : {}),
-          });
-          if (envelope.length > maxBytes) {
-            throw new RangeError(
-              `Encrypted payload (${envelope.length} bytes) exceeds frame capacity (${maxBytes} bytes).`,
-            );
-          }
-
-          updateStepAt(1, "done");
-          updateStepAt(2, "running", "Embedding across video frame sequence");
-          const stegoCarrier = await videoCodec.embed(carrier, envelope, {
-            signal,
-            onProgress: (pct) => setProgress(55 + Math.round(pct * 0.4)),
-          });
-          const meanPsnr = computeVideoMeanPsnrDb(
-            carrier.frames,
-            stegoCarrier.frames,
-            carrier.width,
-            carrier.height,
-          );
-          const packedFrames = new Uint8Array(
-            stegoCarrier.frames.reduce((sum, f) => sum + f.length, 0),
-          );
-          let writePos = 0;
-          for (const frame of stegoCarrier.frames) {
-            packedFrames.set(frame, writePos);
-            writePos += frame.length;
-          }
-          updateStepAt(2, "done");
-          setProgress(100);
-          setArtifact({
-            fileName: `${selectedFile.name.replace(/\.[^.]+$/, "")}.rgba`,
-            mimeType: "application/octet-stream",
-            bytes: packedFrames,
-            fidelityNote: Number.isFinite(meanPsnr)
-              ? `Mean Frame PSNR ${meanPsnr.toFixed(1)} dB`
-              : "Lossless identity",
-          });
         }
 
-        form.setValue("password", "");
-        form.setValue("confirmPassword", "");
-        form.setValue("message", "");
-        toast.success("Payload encrypted and embedded. Secret fields cleared.");
+        if (!generatedArtifact && generatedText === null) {
+          throw new Error("The encrypted file could not be prepared for download.");
+        }
+        await new Promise<void>((resolve) =>
+          window.setTimeout(resolve, Math.max(0, 3500 - (Date.now() - startedAt))),
+        );
+        if (signal.aborted) return;
+        if (generatedText !== null) {
+          try {
+            await navigator.clipboard.writeText(generatedText);
+            setClipboardCopied(true);
+            await new Promise<void>((resolve) => window.setTimeout(resolve, 1400));
+          } catch {
+            setClipboardFallback(generatedText);
+            setClipboardCopied(false);
+            throw new Error(
+              "Could not copy the encrypted text automatically. Use the copy option below.",
+            );
+          }
+        } else if (generatedArtifact) {
+          const blob = new Blob([toArrayBufferCopy(generatedArtifact.bytes)], {
+            type: generatedArtifact.mimeType,
+          });
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = generatedArtifact.fileName;
+          document.body.append(link);
+          link.click();
+          link.remove();
+          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+        handleResetAll();
       } catch (err) {
-        const msg = err instanceof Error ? err.message : "Embedding failed.";
+        if (signal.aborted || (err instanceof DOMException && err.name === "AbortError")) return;
+        const msg = removeCarrierWord(err instanceof Error ? err.message : "Embedding failed.");
         setFileError(msg);
-        toast.error(msg);
         setSteps((prev) =>
           prev.map((s) => (s.status === "running" ? { ...s, status: "error", detail: msg } : s)),
         );
@@ -623,389 +540,386 @@ export function EncryptFlow() {
         setIsProcessing(false);
       }
     },
-    [allowLossyOverride, form, selectedFile],
+    [allowLossyOverride, carrierText, handleResetAll, selectedFile],
   );
 
-  const handleDownloadArtifact = () => {
-    if (!artifact) return;
-    const blob = new Blob([toArrayBufferCopy(artifact.bytes)], { type: artifact.mimeType });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = artifact.fileName;
-    link.click();
-    URL.revokeObjectURL(url);
-    toast.success(`Downloaded "${artifact.fileName}".`);
+  const passwordError = form.formState.errors.password?.message;
+  const hintError = form.formState.errors.hint?.message;
+  const handleCopyFallback = async () => {
+    if (!clipboardFallback) return;
+    try {
+      await navigator.clipboard.writeText(clipboardFallback);
+      setClipboardCopied(true);
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 1400));
+      handleResetAll();
+    } catch (err) {
+      setFileError(
+        removeCarrierWord(
+          err instanceof Error ? err.message : "Clipboard access failed. Please try again.",
+        ),
+      );
+    }
   };
 
-  const passwordError = form.formState.errors.password?.message;
-  const confirmPasswordError = form.formState.errors.confirmPassword?.message;
-  const hintError = form.formState.errors.hint?.message;
-
   return (
-    <Card className="workbench-surface space-y-6">
-      <CardHeader className="border-b border-[var(--border-subtle)] pb-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <p className="font-mono text-[10px] uppercase tracking-widest text-cyan-400">
-              STAGE 01 // ENCRYPT &amp; WEAVE
-            </p>
-            <CardTitle className="mt-1 flex items-center gap-2 font-display text-lg">
-              <Lock className="h-4 w-4 text-cyan-400" />
-              Encrypt &amp; Embed
-            </CardTitle>
-            <CardDescription className="text-xs">
-              Local browser execution — plaintext, passwords, and hints never leave this tab.
-            </CardDescription>
-          </div>
-          <Button type="button" variant="ghost" size="sm" onClick={handleResetAll}>
-            <RotateCcw className="h-3.5 w-3.5" />
-            Reset
-          </Button>
-        </div>
-
-        {/* Live Payload & Carrier Readout Strip */}
-        <div className="mt-4 grid grid-cols-3 gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/75 p-2.5 font-mono text-[11px]">
-          <div>
-            <span className="block text-[9px] text-[var(--text-muted)]">PAYLOAD</span>
-            <span className="text-cyan-300">{utf8Bytes} B</span>
-          </div>
-          <div>
-            <span className="block text-[9px] text-[var(--text-muted)]">CODEC</span>
-            <span className="uppercase text-[var(--text-primary)]">{medium}</span>
-          </div>
-          <div>
-            <span className="block text-[9px] text-[var(--text-muted)]">HINT</span>
-            <span className="text-indigo-300">{hintVal?.trim() ? "ATTACHED" : "NONE"}</span>
-          </div>
-        </div>
-      </CardHeader>
-
-      <CardContent className="space-y-6">
-        <Stepper steps={WIZARD_STEPS} currentStep={stepIndex} />
-
-        {artifact ? (
-          <div className="space-y-4 rounded-xl border border-emerald-500/35 bg-emerald-500/[0.07] p-5">
-            <div className="flex items-start gap-3">
-              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
-              <div className="space-y-1">
-                <h4 className="font-display font-semibold text-[var(--text-primary)]">
-                  Payload Embedded &amp; Sealed
-                </h4>
-                <p className="text-sm text-[var(--text-secondary)]">
-                  Ready to export as{" "}
-                  <span className="font-mono text-cyan-300">{artifact.fileName}</span> (
-                  {(artifact.bytes.length / 1024).toFixed(1)} KB
-                  {artifact.fidelityNote ? ` · ${artifact.fidelityNote}` : ""}). Secret fields have
-                  been wiped.
+    <div className="space-y-6">
+      <Card className="workbench-surface">
+        <CardContent className="space-y-5">
+          {clipboardCopied ? (
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/[0.07] p-4 text-sm text-emerald-200"
+            >
+              <ClipboardCheck className="h-4 w-4 shrink-0" />
+              Encrypted text copied to clipboard.
+            </div>
+          ) : isProcessing ? (
+            <div className="space-y-5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/80 p-5">
+              <div className="flex items-center gap-2 text-sm font-medium text-cyan-200">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Securing your message and preparing the file…
+              </div>
+              <ProgressTimeline steps={steps} percent={progress} />
+              <div className="flex justify-end">
+                <Button type="button" variant="danger" size="sm" onClick={handleCancelRun}>
+                  <XCircle className="h-4 w-4" />
+                  Cancel Run
+                </Button>
+              </div>
+            </div>
+          ) : clipboardFallback ? (
+            <div className="space-y-4 rounded-xl border border-amber-500/30 bg-[var(--bg-canvas)]/80 p-5">
+              <p className="text-sm text-[var(--text-secondary)]">
+                Automatic copying was blocked. Copy the encrypted text below instead.
+              </p>
+              <textarea
+                aria-label="Encrypted text"
+                readOnly
+                value={clipboardFallback}
+                rows={7}
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-black/60 p-3 font-mono text-xs leading-relaxed text-[var(--text-primary)]"
+              />
+              {fileError && (
+                <p role="alert" className="font-mono text-xs text-rose-400">
+                  {fileError}
                 </p>
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-3">
-              <Button type="button" onClick={handleDownloadArtifact}>
-                <Download className="h-4 w-4" />
-                Download Carrier
-              </Button>
-              <Button type="button" variant="secondary" onClick={handleResetAll}>
-                Start Another
+              )}
+              <Button type="button" onClick={() => void handleCopyFallback()}>
+                <ClipboardCopy className="h-4 w-4" />
+                Copy encrypted text
               </Button>
             </div>
-          </div>
-        ) : isProcessing ? (
-          <div className="space-y-5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/80 p-5">
-            <ProgressTimeline steps={steps} percent={progress} />
-            <div className="flex justify-end">
-              <Button type="button" variant="danger" size="sm" onClick={handleCancelRun}>
-                <XCircle className="h-4 w-4" />
-                Cancel Run
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <form
-            onSubmit={form.handleSubmit((values) => {
-              void executeEmbed(values);
-            })}
-            className="space-y-6"
-            noValidate
-          >
-            {stepIndex === 0 && (
-              <div className="space-y-5">
-                <div className="space-y-2">
-                  <span className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-secondary)]">
-                    1. Select Carrier Medium
-                  </span>
-                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                    {MEDIUM_OPTIONS.map((opt) => {
-                      const active = opt.id === medium;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => handleMediumChange(opt.id)}
-                          aria-pressed={active}
-                          className={`rounded-xl border px-3.5 py-2.5 text-left font-mono text-xs font-medium transition-all cursor-pointer ${
-                            active
-                              ? "border-cyan-400 bg-cyan-400/15 text-cyan-200 shadow-[0_0_20px_rgba(34,211,238,0.12)]"
-                              : "border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 text-[var(--text-secondary)] hover:border-slate-500"
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <span className="text-xs font-medium text-[var(--text-secondary)]">
-                    Sample Inputs
-                  </span>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    {(
-                      [
-                        { id: "image", label: "Sample Image" },
-                        { id: "video", label: "Sample Video" },
-                        { id: "audio", label: "Sample Audio" },
-                        { id: "text", label: "Sample Text" },
-                      ] as const
-                    ).map((sample) => (
-                      <Button
-                        key={sample.id}
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        onClick={async () => {
-                          const file = await createSampleCarrierFile(sample.id);
-                          const url = URL.createObjectURL(file);
-                          const link = document.createElement("a");
-                          link.href = url;
-                          link.download = file.name;
-                          link.click();
-                          URL.revokeObjectURL(url);
-                          toast.success(`Downloaded "${file.name}". Upload it manually below.`);
-                        }}
-                      >
-                        {sample.label}
-                      </Button>
-                    ))}
-                  </div>
-                </div>
-
-                <FileDropzone
-                  accept={activeMediumConfig.accept}
-                  label={`Drop a ${activeMediumConfig.label.toLowerCase()} file or click to select`}
-                  helperText="Processed locally in browser — never uploaded"
-                  onFileSelect={handleFileChosen}
-                />
-
-                {fileError && (
-                  <p role="alert" className="font-mono text-xs text-rose-400">
-                    {fileError}
-                  </p>
-                )}
-
-                {fileWarning && (
-                  <div className="space-y-2.5">
-                    <ToastBanner
-                      variant="warning"
-                      title="Carrier Format Notice"
-                      description={fileWarning}
-                    />
-                    {(medium === "image" || medium === "audio" || medium === "video") && (
-                      <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={allowLossyOverride}
-                          onChange={(e) => setAllowLossyOverride(e.target.checked)}
-                          className="h-4 w-4 rounded accent-cyan-400"
-                        />
-                        <span>
-                          I understand potential lossy compression risk and want to proceed with
-                          this carrier.
-                        </span>
-                      </label>
-                    )}
-                  </div>
-                )}
-
-                {selectedFile && (
-                  <div className="flex items-center justify-between rounded-xl border border-cyan-400/25 bg-[var(--bg-canvas)]/80 px-4 py-3 text-xs">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <FileCheck2 className="h-4 w-4 shrink-0 text-cyan-400" />
-                      <span className="truncate font-mono text-[var(--text-primary)]">
-                        {selectedFile.name}
-                      </span>
-                    </div>
-                    <span className="ml-3 shrink-0 font-mono text-cyan-300">
-                      {(selectedFile.size / 1024).toFixed(1)} KB
+          ) : (
+            <form
+              onSubmit={form.handleSubmit((values) => {
+                void executeEmbed(values);
+              })}
+              className="space-y-6"
+              noValidate
+            >
+              <div className="grid gap-5 lg:grid-cols-2 lg:items-start">
+                <div className="space-y-3">
+                  <div className="space-y-2">
+                    <span className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-secondary)]">
+                      Media
                     </span>
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                      {MEDIUM_OPTIONS.map((opt) => {
+                        const active = opt.id === medium;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => handleMediumChange(opt.id)}
+                            aria-pressed={active}
+                            className={`rounded-xl border px-3.5 py-2.5 text-left font-mono text-xs font-medium transition-all cursor-pointer ${
+                              active
+                                ? "border-cyan-400 bg-cyan-400/15 text-cyan-200 shadow-[0_0_20px_rgba(34,211,238,0.12)]"
+                                : "border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 text-[var(--text-secondary)] hover:border-slate-500"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                )}
 
-                <div className="flex justify-end">
-                  <Button type="button" disabled={!selectedFile} onClick={() => setStepIndex(1)}>
-                    Continue to Message &amp; Key
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            {stepIndex === 1 && (
-              <div className="space-y-4">
-                <div className="flex flex-col gap-1.5">
-                  <label
-                    htmlFor="encrypt-message"
-                    className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-secondary)]"
-                  >
-                    Secret Message
-                  </label>
-                  <textarea
-                    id="encrypt-message"
-                    rows={4}
-                    placeholder="Write the secret message to embed inside the carrier..."
-                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/80 p-3.5 font-mono text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-cyan-400/70 focus:outline-none"
-                    {...form.register("message")}
+                  <input
+                    ref={changeFileInputRef}
+                    type="file"
+                    accept={activeMediumConfig.accept}
+                    hidden
+                    aria-hidden="true"
+                    tabIndex={-1}
+                    onChange={(event) => {
+                      const file = event.currentTarget.files?.[0];
+                      if (file) handleFileChosen(file);
+                      event.currentTarget.value = "";
+                    }}
                   />
-                  {form.formState.errors.message && (
+
+                  {medium === "text" ? (
+                    <div className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <label
+                            htmlFor="text-content"
+                            className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-secondary)]"
+                          >
+                            Text
+                          </label>
+                          <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                            Type or paste text to copy the encrypted result, or upload a TXT file to
+                            download it.
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 gap-2">
+                          {selectedFile && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => {
+                                setSelectedFile(null);
+                                setFileError(null);
+                                setFileWarning(null);
+                              }}
+                            >
+                              Type instead
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => changeFileInputRef.current?.click()}
+                          >
+                            <FileUp className="h-3.5 w-3.5" />
+                            {selectedFile ? "Change TXT" : "Upload TXT"}
+                          </Button>
+                        </div>
+                      </div>
+                      {selectedFile && (
+                        <div className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+                          <FileCheck2 className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+                          <span className="truncate font-mono">{selectedFile.name}</span>
+                          <span className="shrink-0">
+                            {(selectedFile.size / 1024).toFixed(1)} KB
+                          </span>
+                        </div>
+                      )}
+                      <textarea
+                        id="text-content"
+                        rows={7}
+                        value={carrierText}
+                        onChange={(event) => {
+                          carrierTextReadRef.current += 1;
+                          setCarrierText(event.target.value);
+                        }}
+                        placeholder="Type or paste text here…"
+                        className="w-full resize-y rounded-lg border border-[var(--border-subtle)] bg-black/60 p-3 font-mono text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-cyan-400/70 focus:outline-none"
+                      />
+                    </div>
+                  ) : selectedFile && previewUrl ? (
+                    <div className="space-y-3 rounded-xl border border-cyan-400/25 bg-[var(--bg-canvas)]/80 p-3">
+                      <div className="flex items-center justify-between gap-3 text-xs">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <FileCheck2 className="h-4 w-4 shrink-0 text-cyan-400" />
+                          <span className="truncate font-mono text-[var(--text-primary)]">
+                            {selectedFile.name}
+                          </span>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-3">
+                          <span className="font-mono text-cyan-300">
+                            {(selectedFile.size / 1024).toFixed(1)} KB
+                          </span>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => changeFileInputRef.current?.click()}
+                          >
+                            Change
+                          </Button>
+                        </div>
+                      </div>
+                      {medium === "image" && (
+                        <img
+                          src={previewUrl}
+                          alt="Selected file preview"
+                          className="max-h-56 w-full rounded-lg bg-black object-contain"
+                        />
+                      )}
+                      {medium === "audio" && <audio src={previewUrl} controls className="w-full" />}
+                      {medium === "video" && (
+                        <video
+                          src={previewUrl}
+                          controls
+                          className="max-h-56 w-full rounded-lg bg-black"
+                        />
+                      )}
+                    </div>
+                  ) : (
+                    <FileDropzone
+                      key={dropzoneRevision}
+                      accept={activeMediumConfig.accept}
+                      label={`Drop your ${activeMediumConfig.label.toLowerCase()} file or click to browse`}
+                      helperText={`Choose ${medium === "image" ? "an" : "a"} ${activeMediumConfig.label.toLowerCase()} file`}
+                      onFileSelect={(file) => {
+                        handleFileChosen(file);
+                        setDropzoneRevision((revision) => revision + 1);
+                      }}
+                    />
+                  )}
+
+                  {fileError && (
                     <p role="alert" className="font-mono text-xs text-rose-400">
-                      {form.formState.errors.message.message}
+                      {fileError}
                     </p>
+                  )}
+
+                  {fileWarning && (
+                    <div className="space-y-2.5">
+                      <ToastBanner
+                        variant="warning"
+                        title="File Format Notice"
+                        description={fileWarning}
+                      />
+                      {(medium === "image" || medium === "audio") && (
+                        <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={allowLossyOverride}
+                            onChange={(e) => setAllowLossyOverride(e.target.checked)}
+                            className="h-4 w-4 rounded accent-cyan-400"
+                          />
+                          <span>
+                            I understand potential lossy compression risk and want to proceed with
+                            this file.
+                          </span>
+                        </label>
+                      )}
+                    </div>
                   )}
                 </div>
 
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="space-y-1.5">
+                <div className="space-y-3">
+                  <div className="flex flex-col gap-1.5">
+                    <label
+                      htmlFor="encrypt-message"
+                      className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-secondary)]"
+                    >
+                      Message
+                    </label>
+                    <textarea
+                      id="encrypt-message"
+                      rows={6}
+                      placeholder="Write the secret message to embed..."
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/80 p-3.5 font-mono text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-cyan-400/70 focus:outline-none"
+                      {...form.register("message")}
+                    />
+                    {form.formState.errors.message && (
+                      <p role="alert" className="font-mono text-xs text-rose-400">
+                        {form.formState.errors.message.message}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
                     <Input
                       id="encrypt-password"
                       type="password"
                       autoComplete="new-password"
-                      label="Encryption Password"
-                      placeholder="At least 8 characters"
+                      label="Password"
+                      placeholder="Enter a password"
                       {...(passwordError !== undefined ? { error: passwordError } : {})}
                       {...form.register("password")}
                     />
-                    <p className="font-mono text-[11px] text-[var(--text-secondary)]">
-                      Strength: <span className="text-cyan-300">{strength.label}</span> (
-                      {strength.score}/4)
-                    </p>
-                  </div>
 
-                  <Input
-                    id="encrypt-confirm-password"
-                    type="password"
-                    autoComplete="new-password"
-                    label="Confirm Password"
-                    placeholder="Re-enter password"
-                    {...(confirmPasswordError !== undefined ? { error: confirmPasswordError } : {})}
-                    {...form.register("confirmPassword")}
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <Input
-                    id="encrypt-hint"
-                    type="text"
-                    label="Optional Hint (Visible Before Password)"
-                    placeholder="e.g., First word of our meeting spot"
-                    {...(hintError !== undefined ? { error: hintError } : {})}
-                    {...form.register("hint")}
-                  />
-                  <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
-                    <Eye className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-                    <span>
-                      The hint is visible to anyone who receives this file. Do not put the password
-                      or the secret in the hint.
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between pt-2">
-                  <Button type="button" variant="secondary" onClick={() => setStepIndex(0)}>
-                    Back
-                  </Button>
-                  <Button
-                    type="button"
-                    onClick={async () => {
-                      const valid = await form.trigger([
-                        "message",
-                        "password",
-                        "confirmPassword",
-                        "hint",
-                      ]);
-                      if (valid) setStepIndex(2);
-                    }}
-                  >
-                    Review &amp; Confirm
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            {stepIndex === 2 && (
-              <div className="space-y-5">
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/80 p-4 text-xs space-y-2 font-mono">
-                  <p className="text-[var(--text-secondary)]">
-                    CARRIER MEDIUM:{" "}
-                    <span className="text-[var(--text-primary)] uppercase">{medium}</span>
-                  </p>
-                  <p className="text-[var(--text-secondary)]">
-                    SOURCE FILE:{" "}
-                    <span className="text-[var(--text-primary)]">
-                      {selectedFile?.name ?? "None selected"}
-                    </span>
-                  </p>
-                  <p className="text-[var(--text-secondary)]">
-                    MESSAGE LENGTH:{" "}
-                    <span className="text-cyan-300">
-                      {form.getValues("message").length} chars ({utf8Bytes} B)
-                    </span>
-                  </p>
-                  <p className="text-[var(--text-secondary)]">
-                    HINT PRESENT:{" "}
-                    <span className="text-cyan-300">
-                      {form.getValues("hint")?.trim() ? "Yes (public header)" : "No"}
-                    </span>
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-4 space-y-3">
-                  <div className="flex items-start gap-2.5 text-xs text-rose-200">
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-                    <p>
-                      If you lose this password, the message cannot be recovered. Whisper Pixels has
-                      no server and no reset.
-                    </p>
-                  </div>
-                  <label className="flex items-center gap-2.5 text-xs font-medium text-[var(--text-primary)] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      className="h-4 w-4 rounded accent-cyan-400"
-                      {...form.register("acknowledgeNoRecovery")}
+                    <Input
+                      id="encrypt-hint"
+                      type="text"
+                      label="Hint (optional)"
+                      placeholder="Enter a hint"
+                      {...(hintError !== undefined ? { error: hintError } : {})}
+                      {...form.register("hint")}
                     />
-                    <span>I understand there is no password recovery if I forget my key.</span>
-                  </label>
-                  {form.formState.errors.acknowledgeNoRecovery && (
-                    <p role="alert" className="font-mono text-xs text-rose-400">
-                      {form.formState.errors.acknowledgeNoRecovery.message}
-                    </p>
-                  )}
-                </div>
+                  </div>
 
-                <div className="flex items-center justify-between pt-2">
-                  <Button type="button" variant="secondary" onClick={() => setStepIndex(1)}>
-                    Back
-                  </Button>
-                  <Button type="submit" disabled={!acknowledgeNoRecovery}>
+                  <Button
+                    type="submit"
+                    disabled={medium === "text" ? !carrierText.trim() : !selectedFile}
+                    className="w-full"
+                  >
                     <Lock className="h-4 w-4" />
-                    Encrypt &amp; Embed Now
+                    Encrypt
                   </Button>
                 </div>
               </div>
-            )}
-          </form>
-        )}
-      </CardContent>
-    </Card>
+            </form>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card className="workbench-surface space-y-4">
+        <div>
+          <h3 className="text-sm font-medium text-[var(--text-primary)]">Sample files</h3>
+          <p className="mt-1 text-xs text-[var(--text-secondary)]">
+            Download an example, then upload it above when you are ready.
+          </p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {SAMPLE_FILES.map((sample) => (
+            <div
+              key={sample.id}
+              className="overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70"
+            >
+              <div className="flex h-28 items-center justify-center bg-black">
+                {sample.id === "image" && (
+                  <img
+                    src={sample.href}
+                    alt={sample.label}
+                    className="h-full w-full object-cover"
+                  />
+                )}
+                {sample.id === "audio" && <audio src={sample.href} controls className="w-[90%]" />}
+                {sample.id === "video" && (
+                  <video
+                    src={sample.href}
+                    muted
+                    playsInline
+                    controls
+                    className="h-full w-full object-cover"
+                  />
+                )}
+                {sample.id === "text" && (
+                  <pre className="h-full w-full overflow-hidden p-3 font-mono text-[10px] leading-relaxed text-zinc-400">
+                    Whisper Pixels sample note. This text stays visible...
+                  </pre>
+                )}
+              </div>
+              <div className="space-y-2 border-t border-[var(--border-subtle)] px-3 py-2.5">
+                <div>
+                  <p className="text-xs font-medium text-[var(--text-primary)]">{sample.label}</p>
+                  <p className="font-mono text-[10px] text-[var(--text-muted)]">
+                    {sample.fileName}
+                  </p>
+                </div>
+                <a
+                  href={sample.href}
+                  download={sample.fileName}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] px-3 text-xs text-[var(--text-primary)] transition-colors hover:border-cyan-400/60 hover:bg-cyan-400/10"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Download
+                </a>
+              </div>
+            </div>
+          ))}
+        </div>
+      </Card>
+    </div>
   );
 }

@@ -81,15 +81,12 @@ describe("Phase 7 — Video Frame Steganography", () => {
     expect(detection.detected).toBe(false);
   });
 
-  it("enforces container policy and frame/pixel guardrails", () => {
+  it("rejects compressed video formats and enforces frame/pixel guardrails", () => {
     // MP4 'ftyp' header
     const mp4Bytes = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]);
-    expect(evaluateVideoContainer(mp4Bytes, undefined, false).requiresConsentOrRejection).toBe(
-      true,
-    );
-    expect(evaluateVideoContainer(mp4Bytes, undefined, true).requiresConsentOrRejection).toBe(
-      false,
-    );
+    const mp4Check = evaluateVideoContainer(mp4Bytes, "video/mp4");
+    expect(mp4Check.supported).toBe(false);
+    expect(mp4Check.reason).toContain("original format");
 
     expect(() =>
       validateVideoCarrier({
