@@ -319,13 +319,3 @@ Before opening a change:
 5. Document format or security behavior changes.
 
 ---
-
-## Repository
-
-- **Project:** [Whisper Pixels](https://github.com/Imran-Shaik-01/Whisper-Pixels)
-
----
-
-<p align="center">
-  <strong>Keep the message quiet. Keep the carrier honest.</strong>
-</p>
